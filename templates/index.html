@@ -7,6 +7,7 @@
     <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&family=Rajdhani:wght@300;500;700&display=swap');
@@ -241,6 +242,7 @@
             height: 100%;
             border-radius: 15px;
             overflow: hidden;
+            position: relative;
         }
         
         .globe-overlay {
@@ -248,15 +250,74 @@
             top: 20px;
             left: 20px;
             background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(10px);
             padding: 15px 20px;
             border-radius: 10px;
             border: 1px solid rgba(0, 240, 255, 0.3);
+            z-index: 10;
         }
         
         .scan-status {
             font-family: 'Orbitron', sans-serif;
             font-size: 14px;
             color: #00f0ff;
+        }
+        
+        .target-marker {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background: #00ff88;
+            border-radius: 50%;
+            box-shadow: 0 0 20px #00ff88;
+            animation: ping 2s infinite;
+            pointer-events: none;
+        }
+        
+        @keyframes ping {
+            0%, 100% { transform: scale(1); opacity: 1; }
+            50% { transform: scale(1.5); opacity: 0.5; }
+        }
+        
+        .hud-element {
+            position: absolute;
+            background: rgba(0, 0, 0, 0.6);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(0, 240, 255, 0.3);
+            border-radius: 8px;
+            padding: 10px 15px;
+            font-size: 12px;
+            color: #00f0ff;
+            z-index: 10;
+        }
+        
+        .hud-top-right {
+            top: 20px;
+            right: 20px;
+        }
+        
+        .hud-bottom-left {
+            bottom: 20px;
+            left: 20px;
+        }
+        
+        .hud-bottom-right {
+            bottom: 20px;
+            right: 20px;
+        }
+        
+        .data-stream {
+            position: absolute;
+            width: 2px;
+            height: 50px;
+            background: linear-gradient(to bottom, transparent, #00f0ff, transparent);
+            animation: stream 2s linear infinite;
+        }
+        
+        @keyframes stream {
+            from { transform: translateY(-100%); opacity: 0; }
+            50% { opacity: 1; }
+            to { transform: translateY(100vh); opacity: 0; }
         }
         
         /* Right Panel */
@@ -402,6 +463,18 @@
                 <div class="globe-overlay">
                     <div class="scan-status" id="scan-status">AWAITING TARGET</div>
                 </div>
+                <div class="hud-element hud-top-right">
+                    <div style="font-family: 'Orbitron', sans-serif; margin-bottom: 5px;">COORDINATES</div>
+                    <div id="coords">LAT: 0.00° LON: 0.00°</div>
+                </div>
+                <div class="hud-element hud-bottom-left">
+                    <div style="font-family: 'Orbitron', sans-serif; margin-bottom: 5px;">SCAN PROGRESS</div>
+                    <div id="progress">0%</div>
+                </div>
+                <div class="hud-element hud-bottom-right">
+                    <div style="font-family: 'Orbitron', sans-serif; margin-bottom: 5px;">TARGETS LOCKED</div>
+                    <div id="targets-locked">0</div>
+                </div>
             </div>
             
             <!-- Right Panel -->
@@ -434,9 +507,10 @@
     
     <script>
         const socket = io();
-        let scene, camera, renderer, globe, particles;
+        let scene, camera, renderer, globe, particles, satellites = [], connections = [];
         let currentScanId = null;
         let timelineChart, threatChart;
+        let targetMarkers = [];
         
         // Animated Background
         function initBackground() {
@@ -455,10 +529,22 @@
                 });
             }
             
+            // Data streams
+            const streams = [];
+            for (let i = 0; i < 10; i++) {
+                streams.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * canvas.height,
+                    speed: 2 + Math.random() * 3,
+                    length: 50 + Math.random() * 100
+                });
+            }
+            
             function animate() {
                 ctx.fillStyle = 'rgba(10, 14, 26, 0.1)';
                 ctx.fillRect(0, 0, canvas.width, canvas.height);
                 
+                // Draw stars
                 stars.forEach(star => {
                     ctx.beginPath();
                     ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
@@ -467,6 +553,23 @@
                     
                     star.y += star.speed;
                     if (star.y > canvas.height) star.y = 0;
+                });
+                
+                // Draw data streams
+                streams.forEach(stream => {
+                    const gradient = ctx.createLinearGradient(stream.x, stream.y, stream.x, stream.y + stream.length);
+                    gradient.addColorStop(0, 'rgba(0, 240, 255, 0)');
+                    gradient.addColorStop(0.5, 'rgba(0, 240, 255, 0.8)');
+                    gradient.addColorStop(1, 'rgba(0, 240, 255, 0)');
+                    
+                    ctx.fillStyle = gradient;
+                    ctx.fillRect(stream.x, stream.y, 2, stream.length);
+                    
+                    stream.y += stream.speed;
+                    if (stream.y > canvas.height) {
+                        stream.y = -stream.length;
+                        stream.x = Math.random() * canvas.width;
+                    }
                 });
                 
                 requestAnimationFrame(animate);
@@ -483,44 +586,167 @@
             renderer.setSize(container.clientWidth, container.clientHeight);
             container.appendChild(renderer.domElement);
             
-            // Globe
-            const geometry = new THREE.SphereGeometry(5, 50, 50);
+            // Main Globe - Wireframe
+            const geometry = new THREE.SphereGeometry(5, 64, 64);
             const material = new THREE.MeshBasicMaterial({
                 color: 0x00f0ff,
                 wireframe: true,
                 transparent: true,
-                opacity: 0.4
+                opacity: 0.3
             });
             globe = new THREE.Mesh(geometry, material);
             scene.add(globe);
             
-            // Particles
+            // Inner glow sphere
+            const glowGeometry = new THREE.SphereGeometry(4.9, 32, 32);
+            const glowMaterial = new THREE.MeshBasicMaterial({
+                color: 0x0066ff,
+                transparent: true,
+                opacity: 0.1
+            });
+            const glowSphere = new THREE.Mesh(glowGeometry, glowMaterial);
+            scene.add(glowSphere);
+            
+            // Orbit rings
+            for (let i = 0; i < 3; i++) {
+                const ringGeometry = new THREE.TorusGeometry(6 + i, 0.02, 16, 100);
+                const ringMaterial = new THREE.MeshBasicMaterial({
+                    color: 0x00f0ff,
+                    transparent: true,
+                    opacity: 0.2
+                });
+                const ring = new THREE.Mesh(ringGeometry, ringMaterial);
+                ring.rotation.x = Math.PI / 2 + (i * 0.3);
+                ring.rotation.y = i * 0.5;
+                scene.add(ring);
+            }
+            
+            // Satellites
+            for (let i = 0; i < 5; i++) {
+                const satGeometry = new THREE.OctahedronGeometry(0.15);
+                const satMaterial = new THREE.MeshBasicMaterial({
+                    color: 0x00ff88,
+                    wireframe: true
+                });
+                const satellite = new THREE.Mesh(satGeometry, satMaterial);
+                
+                const angle = (i / 5) * Math.PI * 2;
+                const radius = 7 + Math.random() * 2;
+                satellite.position.x = Math.cos(angle) * radius;
+                satellite.position.y = (Math.random() - 0.5) * 3;
+                satellite.position.z = Math.sin(angle) * radius;
+                
+                scene.add(satellite);
+                satellites.push({
+                    mesh: satellite,
+                    angle: angle,
+                    radius: radius,
+                    speed: 0.001 + Math.random() * 0.002
+                });
+                
+                // Connection line from satellite to globe
+                const points = [
+                    satellite.position,
+                    new THREE.Vector3(0, 0, 0)
+                ];
+                const lineGeometry = new THREE.BufferGeometry().setFromPoints(points);
+                const lineMaterial = new THREE.LineBasicMaterial({
+                    color: 0x00f0ff,
+                    transparent: true,
+                    opacity: 0.3
+                });
+                const line = new THREE.Line(lineGeometry, lineMaterial);
+                scene.add(line);
+                connections.push(line);
+            }
+            
+            // Particles field
             const particlesGeometry = new THREE.BufferGeometry();
-            const particlesCount = 1000;
+            const particlesCount = 2000;
             const posArray = new Float32Array(particlesCount * 3);
             
             for (let i = 0; i < particlesCount * 3; i++) {
-                posArray[i] = (Math.random() - 0.5) * 30;
+                posArray[i] = (Math.random() - 0.5) * 40;
             }
             
             particlesGeometry.setAttribute('position', new THREE.BufferAttribute(posArray, 3));
             const particlesMaterial = new THREE.PointsMaterial({
-                size: 0.05,
+                size: 0.03,
                 color: 0x00f0ff,
                 transparent: true,
-                opacity: 0.8
+                opacity: 0.6
             });
             particles = new THREE.Points(particlesGeometry, particlesMaterial);
             scene.add(particles);
             
+            // Target markers on globe
+            addTargetMarkers();
+            
             camera.position.z = 15;
+            camera.position.y = 3;
             animateGlobe();
+        }
+        
+        function addTargetMarkers() {
+            // Add glowing markers on globe surface
+            for (let i = 0; i < 8; i++) {
+                const markerGeometry = new THREE.SphereGeometry(0.1, 16, 16);
+                const markerMaterial = new THREE.MeshBasicMaterial({
+                    color: 0xff0055,
+                    transparent: true,
+                    opacity: 0.8
+                });
+                const marker = new THREE.Mesh(markerGeometry, markerMaterial);
+                
+                const phi = Math.random() * Math.PI;
+                const theta = Math.random() * Math.PI * 2;
+                const radius = 5.1;
+                
+                marker.position.x = radius * Math.sin(phi) * Math.cos(theta);
+                marker.position.y = radius * Math.cos(phi);
+                marker.position.z = radius * Math.sin(phi) * Math.sin(theta);
+                
+                scene.add(marker);
+                targetMarkers.push(marker);
+            }
         }
         
         function animateGlobe() {
             requestAnimationFrame(animateGlobe);
-            globe.rotation.y += 0.003;
-            particles.rotation.y += 0.001;
+            
+            // Rotate globe
+            globe.rotation.y += 0.002;
+            
+            // Animate satellites in orbit
+            satellites.forEach((sat, index) => {
+                sat.angle += sat.speed;
+                sat.mesh.position.x = Math.cos(sat.angle) * sat.radius;
+                sat.mesh.position.z = Math.sin(sat.angle) * sat.radius;
+                sat.mesh.rotation.y += 0.05;
+                sat.mesh.rotation.x += 0.03;
+                
+                // Update connection lines
+                const points = [
+                    sat.mesh.position,
+                    new THREE.Vector3(0, 0, 0)
+                ];
+                connections[index].geometry.setFromPoints(points);
+            });
+            
+            // Rotate particles slowly
+            particles.rotation.y += 0.0005;
+            
+            // Pulse target markers
+            targetMarkers.forEach((marker, i) => {
+                const scale = 1 + Math.sin(Date.now() * 0.003 + i) * 0.3;
+                marker.scale.set(scale, scale, scale);
+            });
+            
+            // Update HUD coordinates
+            const lat = (Math.sin(Date.now() * 0.001) * 90).toFixed(2);
+            const lon = (Math.cos(Date.now() * 0.001) * 180).toFixed(2);
+            document.getElementById('coords').textContent = `LAT: ${lat}° LON: ${lon}°`;
+            
             renderer.render(scene, camera);
         }
         
@@ -641,6 +867,12 @@
             document.getElementById('stat-sqli').textContent = results.sqli || 0;
             document.getElementById('stat-ssrf').textContent = results.ssrf || 0;
             
+            // Update HUD
+            const total = (results.subdomains || 0) + (results.alive_hosts || 0) + (results.urls || 0);
+            const progress = Math.min(100, Math.floor(total / 10));
+            document.getElementById('progress').textContent = progress + '%';
+            document.getElementById('targets-locked').textContent = results.high_confidence || 0;
+            
             // Update charts
             threatChart.data.datasets[0].data = [
                 results.xss || 0,
@@ -649,6 +881,16 @@
                 (results.high_confidence || 0) - (results.xss || 0) - (results.sqli || 0) - (results.ssrf || 0)
             ];
             threatChart.update();
+            
+            // Add timeline data point
+            const now = new Date().toLocaleTimeString();
+            if (timelineChart.data.labels.length > 20) {
+                timelineChart.data.labels.shift();
+                timelineChart.data.datasets[0].data.shift();
+            }
+            timelineChart.data.labels.push(now);
+            timelineChart.data.datasets[0].data.push(total);
+            timelineChart.update();
         }
         
         // Enter key support
