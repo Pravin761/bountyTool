@@ -1,0 +1,56 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+venv/
+env/
+ENV/
+*.egg-info/
+dist/
+build/
+
+# Flask
+instance/
+.webassets-cache
+
+# Scan Results
+recon_*/
+*.txt
+*.json
+*.html
+!templates/*.html
+!requirements.txt
+
+# Logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# IDE
+.vscode/
+.idea/
+*.sublime-*
+
+# Temporary files
+tmp/
+temp/
+screenshots/
+poc_files/
+github_repos/
+sqlmap_results/
+distributed_results/
+
+# Config (keep example only)
+config.sh
+
+# Wordlists (too large)
+*.txt.gz
+n0kovo_subdomains_huge.txt
+SecLists/
